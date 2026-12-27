@@ -3,6 +3,7 @@
 import hashlib
 
 from twisted.internet import protocol, reactor
+from twisted.internet.defer import Deferred
 from twisted.python import log
 from twisted.words.protocols import irc
 
@@ -98,21 +99,44 @@ class BotdFactory(protocol.ClientFactory):
 
     protocol = Botd  # type: ignore
 
-    def __init__(self, *args, **kwargs):
+    def __init__(self, *args, **kwargs) -> None:
         """Initialize the object."""
         self._args = args
         self._kwargs = kwargs
+        self._client: Botd | None = None
+        self._shutdown: Deferred[None] | None = None
 
     def buildProtocol(self, addr):  # noqa: N802
         """Create a client."""
-        return Botd(*self._args, **self._kwargs)
+        self._client = Botd(*self._args, **self._kwargs)
+        return self._client
+
+    def shutdown(self) -> Deferred[None]:
+        """Flush QUIT before the reactor tears down its transports."""
+        if self._shutdown is not None:
+            return self._shutdown
+
+        self._shutdown = Deferred()
+        if self._client is None or self._client.transport is None:
+            self._shutdown.callback(None)
+        else:
+            # A stalled connection must not block shutdown indefinitely.
+            self._shutdown.addTimeout(5, reactor, onTimeoutCancel=lambda *_: None)
+            self._client.quit("Shutting down")
+            self._client.transport.loseConnection()  # type: ignore[misc]
+        return self._shutdown
 
     def clientConnectionLost(self, connector, reason):  # noqa: N802
         """React to a lost connection."""
         log.msg("\n".join(["Connection Lost", str(reason).strip()]))
-        connector.connect()
+        self._client = None
+        if self._shutdown is None:
+            connector.connect()
+        elif not self._shutdown.called:
+            self._shutdown.callback(None)
 
     def clientConnectionFailed(self, connector, reason):  # noqa: N802
         """React to a failed connection."""
         log.msg("\n".join(["Connection Failed", str(reason).strip()]))
-        reactor.stop()  # pylint: disable=no-member
+        if self._shutdown is None:
+            reactor.stop()  # pylint: disable=no-member

@@ -59,15 +59,19 @@ def main(args=None):
     if args is None:
         args = cli().parse_args()
     log.startLogging(sys.stdout)
+    factory = botd.BotdFactory(
+        nickname=args.nick,
+        key=args.key,
+        identify=args.identify,
+        admins=[] if args.admin is None else [args.admin],
+    )
+    reactor.addSystemEventTrigger(  # pylint: disable=no-member
+        "before", "shutdown", factory.shutdown
+    )
     reactor.connectSSL(  # pylint: disable=no-member
         host=args.server,
         port=args.port,
-        factory=botd.BotdFactory(
-            nickname=args.nick,
-            key=args.key,
-            identify=args.identify,
-            admins=[] if args.admin is None else [args.admin],
-        ),
+        factory=factory,
         contextFactory=ssl.ClientContextFactory(),
     )
     reactor.run()  # pylint: disable=no-member
